@@ -1,0 +1,600 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Options Flow PRO - Combined Intelligence</title>
+    <script src="https://unpkg.com/react@18/umd/react.development.js"></script>
+    <script src="https://unpkg.com/react-dom@18/umd/react-dom.development.js"></script>
+    <script src="https://unpkg.com/@babel/standalone/babel.min.js"></script>
+    <script src="https://cdn.tailwindcss.com"></script>
+    <script src="https://cdn.jsdelivr.net/npm/chart.js"></script>
+    <link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;500;600&family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet">
+    <style>
+        * { box-sizing: border-box; }
+        body { font-family: 'Inter', sans-serif; background: #0a0a0f; color: #e2e8f0; margin: 0; min-height: 100vh; }
+        .mono { font-family: 'JetBrains Mono', monospace; }
+        ::-webkit-scrollbar { width: 8px; height: 8px; }
+        ::-webkit-scrollbar-track { background: #1a1a24; }
+        ::-webkit-scrollbar-thumb { background: #4f46e5; border-radius: 4px; }
+        .card { background: linear-gradient(145deg, #13131a, #1a1a24); border: 1px solid #2a2a3a; border-radius: 16px; }
+        .glow { box-shadow: 0 4px 30px rgba(79, 70, 229, 0.1); }
+        input, select { background: #0f0f14; border: 1px solid #2a2a3a; color: #e2e8f0; padding: 10px 14px; border-radius: 10px; outline: none; }
+        input:focus, select:focus { border-color: #4f46e5; box-shadow: 0 0 0 3px rgba(79,70,229,0.2); }
+        .btn { padding: 10px 20px; border-radius: 10px; font-weight: 600; font-size: 14px; cursor: pointer; transition: all 0.2s; border: none; }
+        .btn-primary { background: linear-gradient(135deg, #4f46e5, #7c3aed); color: white; }
+        .btn-primary:hover { transform: translateY(-2px); box-shadow: 0 6px 25px rgba(79,70,229,0.4); }
+        .btn-secondary { background: #1f1f2e; color: #e2e8f0; border: 1px solid #2a2a3a; }
+        table { width: 100%; border-collapse: collapse; font-size: 13px; }
+        th { background: #0f0f14; padding: 14px 10px; text-align: left; font-weight: 600; color: #6b7280; text-transform: uppercase; font-size: 10px; position: sticky; top: 0; z-index: 10; }
+        td { padding: 12px 10px; border-bottom: 1px solid #1f1f2e; }
+        tr:hover { background: rgba(79, 70, 229, 0.05); }
+        .pos { color: #22c55e; }
+        .neg { color: #ef4444; }
+        .upload-zone { border: 2px dashed #2a2a3a; border-radius: 12px; padding: 24px; text-align: center; cursor: pointer; transition: all 0.3s; }
+        .upload-zone:hover { border-color: #4f46e5; background: rgba(79,70,229,0.05); }
+        .metric-bar { height: 6px; background: #1f1f2e; border-radius: 3px; overflow: hidden; }
+        .metric-fill { height: 100%; border-radius: 3px; }
+        .signal-pill { padding: 4px 12px; border-radius: 20px; font-size: 12px; font-weight: 600; }
+        .tab { padding: 12px 20px; border-bottom: 2px solid transparent; cursor: pointer; }
+        .tab.active { color: #818cf8; border-color: #818cf8; }
+    </style>
+</head>
+<body>
+<div id="root"></div>
+<script type="text/babel">
+const { useState, useEffect, useRef, useMemo } = React;
+const API = 'http://localhost:9080';
+
+const fmt = (v, dec=2) => {
+    if (v === null || v === undefined || v === '') return '—';
+    const n = Number(v);
+    if (isNaN(n)) return v;
+    if (Math.abs(n) >= 1e9) return (n/1e9).toFixed(1) + 'B';
+    if (Math.abs(n) >= 1e6) return (n/1e6).toFixed(1) + 'M';
+    if (Math.abs(n) >= 1e3) return (n/1e3).toFixed(1) + 'K';
+    return n.toFixed(dec);
+};
+
+const fmtScore = (v) => v !== null && v !== undefined ? Math.round(v) : '—';
+
+const getSignalColor = (signal) => {
+    if (!signal) return '#6b7280';
+    if (signal.includes('BUY')) return '#22c55e';
+    if (signal === 'WATCH') return '#f59e0b';
+    if (signal === 'BEARISH') return '#ef4444';
+    return '#6b7280';
+};
+
+const getSignalEmoji = (signal) => {
+    if (!signal) return '⚪';
+    if (signal.includes('BUY')) return '🟢';
+    if (signal === 'WATCH') return '🟡';
+    if (signal === 'BEARISH') return '🔴';
+    return '⚪';
+};
+
+const StatCard = ({ label, value, icon, color, sub }) => (
+    <div className="card glow p-5">
+        <div className="flex justify-between items-start mb-2">
+            <span className="text-gray-500 text-sm">{label}</span>
+            <span className="text-xl">{icon}</span>
+        </div>
+        <div className="text-3xl font-bold mono" style={{color: color || '#e2e8f0'}}>{value}</div>
+        {sub && <div className="text-xs text-gray-600 mt-1">{sub}</div>}
+    </div>
+);
+
+const MetricBar = ({ label, value, max=1, color='#4f46e5' }) => {
+    const pct = Math.min(100, Math.max(0, (value / max) * 100));
+    return (
+        <div className="mb-3">
+            <div className="flex justify-between text-sm mb-1">
+                <span className="text-gray-400">{label}</span>
+                <span className="mono" style={{color}}>{typeof value === 'number' ? value.toFixed(2) : value}</span>
+            </div>
+            <div className="metric-bar"><div className="metric-fill" style={{width: `${pct}%`, background: color}}></div></div>
+        </div>
+    );
+};
+
+const UploadPanel = ({ onSuccess }) => {
+    const getLocalDate = () => {
+        const d = new Date();
+        return `${d.getFullYear()}-${String(d.getMonth()+1).padStart(2,'0')}-${String(d.getDate()).padStart(2,'0')}`;
+    };
+    const [date, setDate] = useState(getLocalDate());
+    const [msgs, setMsgs] = useState({});
+    const [loading, setLoading] = useState({});
+    
+    const upload = async (source, file) => {
+        setLoading(l => ({...l, [source]: true}));
+        const fd = new FormData(); fd.append('file', file);
+        try {
+            const res = await fetch(`${API}/upload/${source}?upload_date=${date}`, {method: 'POST', body: fd});
+            const data = await res.json();
+            setMsgs(m => ({...m, [source]: res.ok ? {ok: true, text: `✓ ${data.rows} rows`} : {ok: false, text: data.detail}}));
+            if (res.ok) onSuccess?.();
+        } catch(e) { setMsgs(m => ({...m, [source]: {ok: false, text: 'Error'}})); }
+        setLoading(l => ({...l, [source]: false}));
+    };
+    
+    const sources = [
+        {id: 'marketcap', name: 'Market CAP', icon: '📊', color: '#22c55e'},
+        {id: 'unusualwhales', name: 'Unusual Whales', icon: '🐋', color: '#3b82f6'},
+        {id: 'etrade', name: 'E*Trade', icon: '📈', color: '#f59e0b'},
+    ];
+    
+    return (
+        <div className="card glow p-6">
+            <div className="flex items-center justify-between mb-6">
+                <h2 className="text-xl font-bold">📤 Upload Data Sources</h2>
+                <div className="flex items-center gap-2">
+                    <span className="text-gray-400 text-sm">Date:</span>
+                    <input type="date" value={date} onChange={e => setDate(e.target.value)} className="w-40"/>
+                </div>
+            </div>
+            <div className="grid grid-cols-3 gap-4">
+                {sources.map(src => (
+                    <div key={src.id} className="p-4 rounded-xl" style={{background: `${src.color}10`, border: `1px solid ${src.color}30`}}>
+                        <div className="flex items-center gap-2 mb-3">
+                            <span className="text-2xl">{src.icon}</span>
+                            <span className="font-semibold" style={{color: src.color}}>{src.name}</span>
+                        </div>
+                        <label className="upload-zone block">
+                            <input type="file" accept=".csv,.xlsx" className="hidden" onChange={e => e.target.files[0] && upload(src.id, e.target.files[0])}/>
+                            {loading[src.id] ? <span className="text-gray-400">Processing...</span> : <span className="text-gray-500">Drop CSV or click</span>}
+                        </label>
+                        {msgs[src.id] && <div className={`mt-2 text-sm ${msgs[src.id].ok ? 'text-green-400' : 'text-red-400'}`}>{msgs[src.id].text}</div>}
+                    </div>
+                ))}
+            </div>
+        </div>
+    );
+};
+
+const CombinedTable = ({ data, onSymbolClick }) => {
+    const [sort, setSort] = useState({key: 'combined_score', dir: 'desc'});
+    
+    const sorted = useMemo(() => {
+        if (!data) return [];
+        return [...data].sort((a, b) => {
+            let av = a[sort.key], bv = b[sort.key];
+            if (av == null) return 1; if (bv == null) return -1;
+            if (typeof av === 'number') return sort.dir === 'asc' ? av - bv : bv - av;
+            return sort.dir === 'asc' ? String(av).localeCompare(String(bv)) : String(bv).localeCompare(String(av));
+        });
+    }, [data, sort]);
+    
+    const toggleSort = (key) => setSort(s => ({key, dir: s.key === key && s.dir === 'desc' ? 'asc' : 'desc'}));
+    const SortHeader = ({k, children}) => (
+        <th onClick={() => toggleSort(k)} className="cursor-pointer hover:text-indigo-400">{children} {sort.key === k && (sort.dir === 'desc' ? '↓' : '↑')}</th>
+    );
+    
+    if (!data?.length) return <div className="text-center py-12 text-gray-500">No data - upload files first</div>;
+    
+    return (
+        <div className="overflow-auto max-h-[600px] rounded-xl border border-[#2a2a3a]">
+            <table>
+                <thead>
+                    <tr>
+                        <SortHeader k="combined_score">Score</SortHeader>
+                        <SortHeader k="symbol">Symbol</SortHeader>
+                        <SortHeader k="price">Price</SortHeader>
+                        <SortHeader k="signal">Signal</SortHeader>
+                        <SortHeader k="sources_agree">Sources</SortHeader>
+                        <SortHeader k="premium_imbalance">Prem Imb</SortHeader>
+                        <SortHeader k="delta_conviction">Delta Conv</SortHeader>
+                        <SortHeader k="smart_money_flow">Smart $</SortHeader>
+                        <SortHeader k="uw_total_premium">Whale $</SortHeader>
+                        <SortHeader k="uw_whale_count"># Whales</SortHeader>
+                        <SortHeader k="uw_bullish_pct">Bull %</SortHeader>
+                        <SortHeader k="et_max_call_vol_ratio">Vol Ratio</SortHeader>
+                    </tr>
+                </thead>
+                <tbody>
+                    {sorted.map((row, i) => (
+                        <tr key={i} className="cursor-pointer" onClick={() => onSymbolClick?.(row.symbol)}>
+                            <td><span className="text-2xl font-bold mono" style={{color: getSignalColor(row.signal)}}>{fmtScore(row.combined_score)}</span></td>
+                            <td><span className="text-cyan-400 font-bold mono text-lg">{row.symbol}</span></td>
+                            <td className="mono">${row.price?.toFixed(2) || '—'}</td>
+                            <td><span className="signal-pill" style={{background: `${getSignalColor(row.signal)}20`, color: getSignalColor(row.signal)}}>{getSignalEmoji(row.signal)} {row.signal}</span></td>
+                            <td className="mono">{[0,1,2].map(i => <span key={i} className={i < row.sources_agree ? 'text-green-400' : 'text-gray-600'}>●</span>)}</td>
+                            <td className={`mono ${row.premium_imbalance > 0 ? 'pos' : row.premium_imbalance < 0 ? 'neg' : ''}`}>{row.premium_imbalance?.toFixed(2)}</td>
+                            <td className="mono">{row.delta_conviction ? `${(row.delta_conviction * 100).toFixed(0)}%` : '—'}</td>
+                            <td className={`mono ${row.smart_money_flow > 0 ? 'pos' : 'neg'}`}>{fmt(row.smart_money_flow)}</td>
+                            <td className="mono text-blue-400">{fmt(row.uw_total_premium)}</td>
+                            <td className="mono">{row.uw_whale_count || '—'}</td>
+                            <td className={`mono ${row.uw_bullish_pct > 60 ? 'pos' : row.uw_bullish_pct < 40 ? 'neg' : ''}`}>{row.uw_bullish_pct?.toFixed(0)}%</td>
+                            <td className={`mono ${row.et_max_call_vol_ratio > 5 ? 'text-orange-400' : ''}`}>{row.et_max_call_vol_ratio?.toFixed(1)}x</td>
+                        </tr>
+                    ))}
+                </tbody>
+            </table>
+        </div>
+    );
+};
+
+const SymbolDetail = ({ symbol: initialSymbol, onBack }) => {
+    const [symbol, setSymbol] = useState(initialSymbol || '');
+    const [searchResults, setSearchResults] = useState([]);
+    const [data, setData] = useState(null);
+    const [loading, setLoading] = useState(false);
+    const chartRefs = useRef({});
+    const chartInsts = useRef({});
+    
+    const search = async (q) => {
+        if (q.length < 1) { setSearchResults([]); return; }
+        const res = await fetch(`${API}/symbols/search?q=${q}`);
+        if (res.ok) { const d = await res.json(); setSearchResults(d.symbols || []); }
+    };
+    
+    const loadSymbol = async (sym) => {
+        setSymbol(sym); setSearchResults([]); setLoading(true);
+        try {
+            const res = await fetch(`${API}/symbol/${sym}`);
+            if (res.ok) setData(await res.json());
+        } catch(e) {}
+        setLoading(false);
+    };
+    
+    useEffect(() => { if (initialSymbol) loadSymbol(initialSymbol); }, [initialSymbol]);
+    
+    useEffect(() => {
+        if (!data?.history?.length) return;
+        const charts = [
+            {id: 'price', key: 'price', name: 'Price', color: '#6366f1'},
+            {id: 'score', key: 'combined_score', name: 'Score', color: '#22c55e'},
+            {id: 'prem_imb', key: 'premium_imbalance', name: 'Premium Imbalance', color: '#f59e0b'},
+            {id: 'whale', key: 'uw_total_premium', name: 'Whale Premium', color: '#3b82f6'},
+            {id: 'vol_ratio', key: 'et_max_call_vol_ratio', name: 'Volume Ratio', color: '#ec4899'},
+            {id: 'delta', key: 'delta_conviction', name: 'Delta Conviction', color: '#06b6d4'},
+        ];
+        charts.forEach(chart => {
+            const canvas = chartRefs.current[chart.id];
+            if (!canvas) return;
+            if (chartInsts.current[chart.id]) chartInsts.current[chart.id].destroy();
+            const history = [...data.history].reverse();
+            chartInsts.current[chart.id] = new Chart(canvas, {
+                type: 'line',
+                data: {
+                    labels: history.map(h => h.upload_date),
+                    datasets: [{label: chart.name, data: history.map(h => h[chart.key]), borderColor: chart.color, backgroundColor: chart.color + '20', tension: 0.3, fill: true, pointRadius: 3}]
+                },
+                options: {responsive: true, maintainAspectRatio: false, plugins: {legend: {display: false}, title: {display: true, text: chart.name, color: '#9ca3af'}}, scales: {x: {display: false}, y: {grid: {color: '#1f1f2e'}, ticks: {color: '#6b7280'}}}}
+            });
+        });
+        return () => Object.values(chartInsts.current).forEach(c => c?.destroy());
+    }, [data?.history]);
+    
+    const c = data?.combined;
+    
+    return (
+        <div className="space-y-6">
+            <div className="card glow p-6">
+                <div className="flex items-center gap-4 mb-4">
+                    {onBack && <button onClick={onBack} className="btn btn-secondary">← Back</button>}
+                    <h2 className="text-xl font-bold">🔍 Symbol Analysis</h2>
+                </div>
+                <div className="relative">
+                    <input value={symbol} onChange={e => { setSymbol(e.target.value.toUpperCase()); search(e.target.value); }} placeholder="Enter symbol..." className="w-full text-lg p-4"/>
+                    {searchResults.length > 0 && (
+                        <div className="absolute top-full left-0 right-0 bg-[#1a1a24] border border-[#2a2a3a] rounded-xl mt-2 z-20 max-h-48 overflow-auto">
+                            {searchResults.map(s => <button key={s} onClick={() => loadSymbol(s)} className="w-full px-4 py-3 text-left hover:bg-[#2a2a3a] text-cyan-400 mono font-semibold">{s}</button>)}
+                        </div>
+                    )}
+                </div>
+            </div>
+            
+            {loading && <div className="text-center py-12 text-gray-500">Loading...</div>}
+            
+            {c && (
+                <>
+                    <div className="card glow p-6" style={{borderColor: getSignalColor(c.signal)}}>
+                        <div className="flex items-center justify-between mb-4">
+                            <div className="flex items-center gap-4">
+                                <span className="text-5xl">{getSignalEmoji(c.signal)}</span>
+                                <div>
+                                    <h2 className="text-3xl font-bold text-cyan-400 mono">{symbol}</h2>
+                                    <div className="text-gray-400">${c.price?.toFixed(2)} • {c.pct_change > 0 ? '+' : ''}{c.pct_change?.toFixed(2)}%</div>
+                                </div>
+                            </div>
+                            <div className="text-right">
+                                <div className="text-6xl font-bold mono" style={{color: getSignalColor(c.signal)}}>{fmtScore(c.combined_score)}</div>
+                                <div className="text-xl font-semibold" style={{color: getSignalColor(c.signal)}}>{c.signal}</div>
+                            </div>
+                        </div>
+                        <div className="bg-black/30 rounded-xl p-4">
+                            <div className="text-sm text-gray-400 mb-2">💡 Source Agreement</div>
+                            <div className="flex items-center gap-6">
+                                <div className="flex items-center gap-2"><span className="text-2xl">{c.mc_bullish === 1 ? '✅' : c.mc_bullish === 0 ? '❌' : '⚪'}</span><span>Market CAP</span></div>
+                                <div className="flex items-center gap-2"><span className="text-2xl">{c.uw_bullish === 1 ? '✅' : c.uw_bullish === 0 ? '❌' : '⚪'}</span><span>Unusual Whales</span></div>
+                                <div className="flex items-center gap-2"><span className="text-2xl">{c.et_bullish === 1 ? '✅' : '⚪'}</span><span>E*Trade</span></div>
+                                <div className="ml-auto text-lg"><span className="text-gray-400">Sources: </span><span className="font-bold" style={{color: c.sources_agree >= 2 ? '#22c55e' : '#f59e0b'}}>{c.sources_agree}/3</span></div>
+                            </div>
+                        </div>
+                    </div>
+                    
+                    <div className="card glow p-6">
+                        <h3 className="text-lg font-semibold mb-4">📊 Computed Metrics</h3>
+                        <div className="grid grid-cols-5 gap-6">
+                            <div><MetricBar label="Premium Imbalance" value={(c.premium_imbalance + 1) / 2} color={c.premium_imbalance > 0.3 ? '#22c55e' : c.premium_imbalance < -0.3 ? '#ef4444' : '#f59e0b'}/><div className="text-center text-xs text-gray-500">{c.premium_imbalance?.toFixed(2)}</div></div>
+                            <div><MetricBar label="Delta Conviction" value={c.delta_conviction} color={c.delta_conviction > 0.7 ? '#22c55e' : '#f59e0b'}/><div className="text-center text-xs text-gray-500">{(c.delta_conviction*100)?.toFixed(0)}%</div></div>
+                            <div><MetricBar label="Smart Money" value={Math.min(1, (c.smart_money_flow||0)/1e6 + 0.5)} color={c.smart_money_flow > 0 ? '#22c55e' : '#ef4444'}/><div className="text-center text-xs text-gray-500">{fmt(c.smart_money_flow)}</div></div>
+                            <div><MetricBar label="Volume Spike" value={Math.min(1, (c.volume_spike||1)/10)} color="#8b5cf6"/><div className="text-center text-xs text-gray-500">{c.volume_spike?.toFixed(1)}x</div></div>
+                            <div><MetricBar label="Whale Activity" value={Math.min(1, (c.uw_whale_count||0)/15)} color="#3b82f6"/><div className="text-center text-xs text-gray-500">{c.uw_whale_count} trades</div></div>
+                        </div>
+                    </div>
+                    
+                    <div className="grid grid-cols-3 gap-4">
+                        <div className="card p-5" style={{borderColor: '#22c55e50'}}>
+                            <div className="flex items-center gap-2 mb-4"><span className="text-2xl">📊</span><span className="font-semibold text-green-400">Market CAP</span><span className="ml-auto text-sm text-gray-500">{c.mc_score?.toFixed(1)}/35</span></div>
+                            <div className="space-y-2 text-sm">
+                                <div className="flex justify-between"><span className="text-gray-400">Call Premium</span><span className="mono text-green-400">{fmt(c.mc_call_premium)}</span></div>
+                                <div className="flex justify-between"><span className="text-gray-400">Put Premium</span><span className="mono text-red-400">{fmt(c.mc_put_premium)}</span></div>
+                                <div className="flex justify-between"><span className="text-gray-400">Call Delta</span><span className="mono">{fmt(c.mc_call_delta)}</span></div>
+                                <div className="flex justify-between"><span className="text-gray-400">Put Delta</span><span className="mono">{fmt(c.mc_put_delta)}</span></div>
+                                <div className="flex justify-between"><span className="text-gray-400">Call Gamma</span><span className="mono">{fmt(c.mc_call_gamma)}</span></div>
+                                <div className="flex justify-between"><span className="text-gray-400">C/P Ratio</span><span className="mono">{c.mc_call_put_ratio?.toFixed(2)}</span></div>
+                            </div>
+                        </div>
+                        <div className="card p-5" style={{borderColor: '#3b82f650'}}>
+                            <div className="flex items-center gap-2 mb-4"><span className="text-2xl">🐋</span><span className="font-semibold text-blue-400">Unusual Whales</span><span className="ml-auto text-sm text-gray-500">{c.uw_score?.toFixed(1)}/35</span></div>
+                            <div className="space-y-2 text-sm">
+                                <div className="flex justify-between"><span className="text-gray-400">Total Premium</span><span className="mono text-blue-400">{fmt(c.uw_total_premium)}</span></div>
+                                <div className="flex justify-between"><span className="text-gray-400">Whale Trades</span><span className="mono">{c.uw_whale_count}</span></div>
+                                <div className="flex justify-between"><span className="text-gray-400">Bullish</span><span className="mono text-green-400">{c.uw_bullish_count}</span></div>
+                                <div className="flex justify-between"><span className="text-gray-400">Bearish</span><span className="mono text-red-400">{c.uw_bearish_count}</span></div>
+                                <div className="flex justify-between"><span className="text-gray-400">Bull %</span><span className={`mono ${c.uw_bullish_pct > 60 ? 'text-green-400' : ''}`}>{c.uw_bullish_pct?.toFixed(0)}%</span></div>
+                                <div className="flex justify-between"><span className="text-gray-400">Largest</span><span className="mono">{fmt(c.uw_largest_trade)}</span></div>
+                                {c.uw_top_strike && <div className="flex justify-between"><span className="text-gray-400">Top Strike</span><span className="mono text-yellow-400">{c.uw_top_strike}</span></div>}
+                            </div>
+                        </div>
+                        <div className="card p-5" style={{borderColor: '#f59e0b50'}}>
+                            <div className="flex items-center gap-2 mb-4"><span className="text-2xl">📈</span><span className="font-semibold text-orange-400">E*Trade</span><span className="ml-auto text-sm text-gray-500">{c.et_score?.toFixed(1)}/20</span></div>
+                            <div className="space-y-2 text-sm">
+                                <div className="flex justify-between"><span className="text-gray-400">Max Vol Ratio</span><span className={`mono ${c.et_max_call_vol_ratio > 5 ? 'text-orange-400' : ''}`}>{c.et_max_call_vol_ratio?.toFixed(1)}x</span></div>
+                                <div className="flex justify-between"><span className="text-gray-400">Total $ Vol</span><span className="mono">{fmt(c.et_total_dollar_volume)}</span></div>
+                                <div className="flex justify-between"><span className="text-gray-400">Option Vol</span><span className="mono">{fmt(c.et_total_option_volume)}</span></div>
+                            </div>
+                            {data?.etrade_strikes?.length > 0 && (
+                                <div className="mt-4 pt-4 border-t border-gray-700">
+                                    <div className="text-xs text-gray-500 mb-2">🔥 Hot Strikes</div>
+                                    {data.etrade_strikes.slice(0, 4).map((s, i) => (
+                                        <div key={i} className="flex justify-between text-xs py-1">
+                                            <span className="text-gray-400">${s.strike} {s.option_type}</span>
+                                            <span className={`mono ${s.call_volume_ratio > 5 ? 'text-orange-400' : ''}`}>{s.call_volume_ratio?.toFixed(1)}x</span>
+                                        </div>
+                                    ))}
+                                </div>
+                            )}
+                        </div>
+                    </div>
+                    
+                    {data?.whale_trades?.length > 0 && (
+                        <div className="card glow p-6">
+                            <h3 className="text-lg font-semibold mb-4">🐋 Whale Trades ({data.whale_trades.length})</h3>
+                            <div className="overflow-auto max-h-[300px]">
+                                <table>
+                                    <thead><tr><th>Time</th><th>Type</th><th>Strike</th><th>Expiry</th><th>Premium</th><th>Size</th><th>Side</th><th>IV</th><th>Delta</th><th>DTE</th><th>Signal</th></tr></thead>
+                                    <tbody>
+                                        {data.whale_trades.map((t, i) => (
+                                            <tr key={i}>
+                                                <td className="mono text-gray-400">{t.trade_time}</td>
+                                                <td className={t.option_type === 'C' ? 'text-green-400' : 'text-red-400'}>{t.option_type === 'C' ? 'CALL' : 'PUT'}</td>
+                                                <td className="mono">${t.strike}</td>
+                                                <td className="mono text-gray-400">{t.expiry}</td>
+                                                <td className="mono text-blue-400">{fmt(t.premium)}</td>
+                                                <td className="mono">{fmt(t.size, 0)}</td>
+                                                <td className={t.side === 'ASK' ? 'text-green-400' : 'text-red-400'}>{t.side}</td>
+                                                <td className="mono">{(t.implied_volatility * 100)?.toFixed(0)}%</td>
+                                                <td className="mono">{t.delta?.toFixed(2)}</td>
+                                                <td className="mono">{t.dte}</td>
+                                                <td><span className={`signal-pill ${t.bearish_or_bullish === 'bullish' ? 'bg-green-500/20 text-green-400' : 'bg-red-500/20 text-red-400'}`}>{t.bearish_or_bullish === 'bullish' ? '🐂' : '🐻'}</span></td>
+                                            </tr>
+                                        ))}
+                                    </tbody>
+                                </table>
+                            </div>
+                        </div>
+                    )}
+                    
+                    {data?.history?.length > 1 && (
+                        <div className="card glow p-6">
+                            <h3 className="text-lg font-semibold mb-4">📈 Historical Charts</h3>
+                            <div className="grid grid-cols-3 gap-4">
+                                {['price', 'score', 'prem_imb', 'whale', 'vol_ratio', 'delta'].map(id => (
+                                    <div key={id} style={{height: '150px'}}><canvas ref={el => chartRefs.current[id] = el}></canvas></div>
+                                ))}
+                            </div>
+                        </div>
+                    )}
+                    
+                    {data?.history?.length > 0 && (
+                        <div className="card glow p-6">
+                            <h3 className="text-lg font-semibold mb-4">📅 Historical Data</h3>
+                            <div className="overflow-auto max-h-[300px]">
+                                <table>
+                                    <thead><tr><th>Date</th><th>Price</th><th>Score</th><th>Signal</th><th>Prem Imb</th><th>Whale $</th><th># Whales</th><th>Bull %</th><th>Vol Ratio</th><th>Sources</th></tr></thead>
+                                    <tbody>
+                                        {data.history.map((h, i) => (
+                                            <tr key={i}>
+                                                <td className="mono text-gray-400">{h.upload_date}</td>
+                                                <td className="mono">${h.price?.toFixed(2)}</td>
+                                                <td className="mono font-bold" style={{color: getSignalColor(h.signal)}}>{fmtScore(h.combined_score)}</td>
+                                                <td><span className="signal-pill text-xs" style={{background: `${getSignalColor(h.signal)}20`, color: getSignalColor(h.signal)}}>{h.signal}</span></td>
+                                                <td className={`mono ${h.premium_imbalance > 0 ? 'pos' : 'neg'}`}>{h.premium_imbalance?.toFixed(2)}</td>
+                                                <td className="mono text-blue-400">{fmt(h.uw_total_premium)}</td>
+                                                <td className="mono">{h.uw_whale_count}</td>
+                                                <td className={`mono ${h.uw_bullish_pct > 60 ? 'pos' : ''}`}>{h.uw_bullish_pct?.toFixed(0)}%</td>
+                                                <td className="mono">{h.et_max_call_vol_ratio?.toFixed(1)}x</td>
+                                                <td className="mono">{h.sources_agree}/3</td>
+                                            </tr>
+                                        ))}
+                                    </tbody>
+                                </table>
+                            </div>
+                        </div>
+                    )}
+                </>
+            )}
+        </div>
+    );
+};
+
+const WhaleTape = () => {
+    const [data, setData] = useState(null);
+    const [minPrem, setMinPrem] = useState(500000);
+    const load = async () => { const res = await fetch(`${API}/whale-tape?min_premium=${minPrem}`); if (res.ok) setData(await res.json()); };
+    useEffect(() => { load(); }, [minPrem]);
+    
+    return (
+        <div className="space-y-6">
+            <div className="card glow p-6">
+                <div className="flex items-center justify-between mb-4">
+                    <h2 className="text-xl font-bold">🐋 Whale Trade Tape</h2>
+                    <div className="flex items-center gap-4">
+                        <span className="text-gray-400">Min Premium:</span>
+                        <select value={minPrem} onChange={e => setMinPrem(Number(e.target.value))} className="w-32">
+                            <option value={100000}>$100K+</option>
+                            <option value={500000}>$500K+</option>
+                            <option value={1000000}>$1M+</option>
+                        </select>
+                        <button onClick={load} className="btn btn-primary">🔄 Refresh</button>
+                    </div>
+                </div>
+                {data?.summary && (
+                    <div className="grid grid-cols-4 gap-4">
+                        <StatCard label="Whale Trades" value={data.summary.count} icon="🐋" color="#3b82f6"/>
+                        <StatCard label="Total Premium" value={fmt(data.summary.total)} icon="💰" color="#22c55e"/>
+                        <StatCard label="Bullish" value={data.summary.bullish} icon="🐂" color="#22c55e"/>
+                        <StatCard label="Bearish" value={data.summary.bearish} icon="🐻" color="#ef4444"/>
+                    </div>
+                )}
+            </div>
+            <div className="card glow p-6">
+                <div className="overflow-auto max-h-[600px]">
+                    <table>
+                        <thead><tr><th>Time</th><th>Symbol</th><th>Type</th><th>Strike</th><th>Expiry</th><th>Premium</th><th>Size</th><th>Side</th><th>Signal</th><th>Sector</th></tr></thead>
+                        <tbody>
+                            {data?.trades?.map((t, i) => (
+                                <tr key={i}>
+                                    <td className="mono text-gray-400">{t.trade_time}</td>
+                                    <td className="text-cyan-400 font-bold mono">{t.symbol}</td>
+                                    <td className={t.option_type === 'C' ? 'text-green-400' : 'text-red-400'}>{t.option_type === 'C' ? 'CALL' : 'PUT'}</td>
+                                    <td className="mono">${t.strike}</td>
+                                    <td className="mono text-gray-400">{t.expiry}</td>
+                                    <td className="mono text-blue-400 font-semibold">{fmt(t.premium)}</td>
+                                    <td className="mono">{fmt(t.size, 0)}</td>
+                                    <td className={t.side === 'ASK' ? 'text-green-400' : 'text-red-400'}>{t.side}</td>
+                                    <td><span className={`signal-pill ${t.bearish_or_bullish === 'bullish' ? 'bg-green-500/20 text-green-400' : 'bg-red-500/20 text-red-400'}`}>{t.bearish_or_bullish === 'bullish' ? '🐂' : '🐻'}</span></td>
+                                    <td className="text-gray-500 text-sm">{t.sector}</td>
+                                </tr>
+                            ))}
+                        </tbody>
+                    </table>
+                </div>
+            </div>
+        </div>
+    );
+};
+
+const App = () => {
+    const [tab, setTab] = useState('dashboard');
+    const [stats, setStats] = useState({});
+    const [combined, setCombined] = useState([]);
+    const [selectedSymbol, setSelectedSymbol] = useState(null);
+    const [filters, setFilters] = useState({minScore: 0, minVol: 0, sources: 0});
+    const [error, setError] = useState(null);
+    
+    const fetchStats = async () => { try { const res = await fetch(`${API}/stats`); if (res.ok) setStats(await res.json()); } catch(e) { setError('Cannot connect'); } };
+    const fetchCombined = async () => {
+        const params = new URLSearchParams();
+        if (filters.minScore > 0) params.append('min_score', filters.minScore);
+        if (filters.minVol > 0) params.append('min_vol_ratio', filters.minVol);
+        if (filters.sources > 0) params.append('sources', filters.sources);
+        try { const res = await fetch(`${API}/combined?${params}`); if (res.ok) { const d = await res.json(); setCombined(d.data || []); } } catch(e) {}
+    };
+    const refresh = () => { fetchStats(); fetchCombined(); };
+    useEffect(() => { refresh(); }, []);
+    useEffect(() => { fetchCombined(); }, [filters]);
+    const handleSymbolClick = (sym) => { setSelectedSymbol(sym); setTab('symbol'); };
+    
+    return (
+        <div className="min-h-screen">
+            <header className="border-b border-[#1f1f2e] bg-[#0a0a0f]/95 backdrop-blur-xl sticky top-0 z-50">
+                <div className="max-w-[1600px] mx-auto px-6 py-4 flex items-center justify-between">
+                    <div className="flex items-center gap-4">
+                        <div className="w-12 h-12 rounded-xl bg-gradient-to-br from-indigo-500 via-purple-500 to-pink-500 flex items-center justify-center text-2xl">⚡</div>
+                        <div><h1 className="text-2xl font-bold bg-gradient-to-r from-indigo-400 to-pink-400 bg-clip-text text-transparent">Options Flow PRO</h1><p className="text-xs text-gray-500">Combined Intelligence • 3 Sources</p></div>
+                    </div>
+                    <div className="flex items-center gap-1">
+                        {['dashboard', 'combined', 'whale-tape', 'symbol', 'upload'].map(t => (
+                            <button key={t} onClick={() => { setTab(t); if (t !== 'symbol') setSelectedSymbol(null); }} className={`tab ${tab === t ? 'active' : 'text-gray-500'}`}>
+                                {t === 'dashboard' && '📊 Dashboard'}{t === 'combined' && '📋 Combined'}{t === 'whale-tape' && '🐋 Whales'}{t === 'symbol' && '🔍 Symbol'}{t === 'upload' && '📤 Upload'}
+                            </button>
+                        ))}
+                    </div>
+                </div>
+            </header>
+            
+            <main className="max-w-[1600px] mx-auto px-6 py-6">
+                {error && <div className="mb-6 p-4 rounded-xl bg-red-500/20 text-red-300">⚠️ {error}</div>}
+                
+                {tab === 'dashboard' && (
+                    <div className="space-y-6">
+                        <div className="grid grid-cols-5 gap-4">
+                            <StatCard label="Market CAP" value={stats.market_cap_rows || 0} icon="📊" color="#22c55e" sub={stats.market_cap_rows ? '✅ Loaded' : '⏳ Upload'}/>
+                            <StatCard label="Unusual Whales" value={stats.unusual_whales_rows || 0} icon="🐋" color="#3b82f6" sub={stats.unusual_whales_rows ? '✅ Loaded' : '⏳ Upload'}/>
+                            <StatCard label="E*Trade" value={stats.etrade_rows || 0} icon="📈" color="#f59e0b" sub={stats.etrade_rows ? '✅ Loaded' : '⏳ Upload'}/>
+                            <StatCard label="Symbols" value={stats.total_symbols || 0} icon="🏷️" color="#8b5cf6"/>
+                            <StatCard label="Latest Date" value={stats.latest_date || '—'} icon="📅" color="#06b6d4"/>
+                        </div>
+                        {stats.top_5?.length > 0 && (
+                            <div className="card glow p-6">
+                                <h3 className="text-lg font-semibold mb-4">🔥 Top 5 Opportunities</h3>
+                                <div className="grid grid-cols-5 gap-4">
+                                    {stats.top_5.map((s, i) => (
+                                        <div key={i} onClick={() => handleSymbolClick(s.symbol)} className="bg-[#0f0f14] rounded-xl p-4 cursor-pointer hover:bg-[#1a1a24] border border-transparent hover:border-indigo-500/30">
+                                            <div className="flex items-center justify-between mb-2">
+                                                <span className="text-cyan-400 font-bold mono text-xl">{s.symbol}</span>
+                                                <span className="text-3xl font-bold mono" style={{color: getSignalColor(s.signal)}}>{fmtScore(s.combined_score)}</span>
+                                            </div>
+                                            <div className="flex items-center justify-between">
+                                                <span className="text-gray-400">${s.price?.toFixed(2)}</span>
+                                                <span className="signal-pill text-xs" style={{background: `${getSignalColor(s.signal)}20`, color: getSignalColor(s.signal)}}>{getSignalEmoji(s.signal)}</span>
+                                            </div>
+                                        </div>
+                                    ))}
+                                </div>
+                            </div>
+                        )}
+                        <UploadPanel onSuccess={refresh}/>
+                    </div>
+                )}
+                
+                {tab === 'combined' && (
+                    <div className="space-y-6">
+                        <div className="card p-4 flex gap-4 items-end flex-wrap">
+                            <div><label className="text-xs text-gray-500 block mb-1">Min Score</label><select value={filters.minScore} onChange={e => setFilters({...filters, minScore: Number(e.target.value)})} className="w-28"><option value={0}>All</option><option value={50}>50+</option><option value={70}>70+</option><option value={85}>85+</option></select></div>
+                            <div><label className="text-xs text-gray-500 block mb-1">Vol Ratio</label><select value={filters.minVol} onChange={e => setFilters({...filters, minVol: Number(e.target.value)})} className="w-28"><option value={0}>All</option><option value={2}>2x+</option><option value={5}>5x+</option></select></div>
+                            <div><label className="text-xs text-gray-500 block mb-1">Sources</label><select value={filters.sources} onChange={e => setFilters({...filters, sources: Number(e.target.value)})} className="w-28"><option value={0}>Any</option><option value={2}>2+</option><option value={3}>All 3</option></select></div>
+                            <button onClick={() => setFilters({minScore: 0, minVol: 0, sources: 0})} className="btn btn-secondary">Clear</button>
+                            <button onClick={refresh} className="btn btn-primary ml-auto">🔄 Refresh</button>
+                        </div>
+                        <div className="card glow p-4"><CombinedTable data={combined} onSymbolClick={handleSymbolClick}/></div>
+                    </div>
+                )}
+                
+                {tab === 'whale-tape' && <WhaleTape/>}
+                {tab === 'symbol' && <SymbolDetail symbol={selectedSymbol} onBack={() => { setSelectedSymbol(null); setTab('combined'); }}/>}
+                {tab === 'upload' && <UploadPanel onSuccess={refresh}/>}
+            </main>
+        </div>
+    );
+};
+
+ReactDOM.createRoot(document.getElementById('root')).render(<App/>);
+</script>
+</body>
+</html>
